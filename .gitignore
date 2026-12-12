@@ -3,3 +3,5 @@ monitors_now.csv
 monitors_now.txt
 multimonitortool-x64/
 .claude/settings.local.json
+displayswitch/DisplaySwitch.exe
+hotkey_log.txt.old

@@ -2,170 +2,102 @@
 
 One-hotkey monitor switching between desk setup and couch/TV gaming on Windows 11.
 
-- **Ctrl+Alt+G** — Couch mode: disables both desk monitors, enables the TV as the sole primary display
-- **Ctrl+Alt+D** — Desk mode: disables the TV, re-enables both desk monitors, restores positions and refresh rates
+- **Ctrl+Alt+G**: Couch mode. The TV becomes the only display and the primary.
+- **Ctrl+Alt+D**: Desk mode. The TV turns off, both desk monitors come back, and positions and refresh rates are restored.
 
-No clicking through Display Settings. No layout drift. Runs silently in the system tray.
+There's no clicking through Display Settings. It runs silently in the system tray, and switches take about 4 seconds.
+
+## Status
+
+**Stable on the author's machine; not yet packaged for other people.**
+
+- **What it's for:** play on the TV from the couch with one keypress (only the TV on, set as the main screen), then get the full desk setup back with another keypress.
+- **Tested and passing:**
+  - Switching both ways, after reboots in either mode
+  - TV turned off with the remote, and HDMI unplugged
+  - Turning the TV off while in couch mode
+  - Sleep and wake
+  - Pressing the hotkeys rapidly
+  - A refresh rate the monitor can't do (falls back with a warning)
+  - Recovering from all monitors being on at once
+- **Current form:** an AutoHotkey v2 script plus a small C# helper that it compiles itself. To use it with your own monitors, you edit two layout lines at the top of `CouchGaming.ahk`.
+- **Next:** packaging for other people. That means a setup flow that captures your layouts without editing code, a single download, and signed releases.
 
 ---
 
 ## Hardware this was built for
 
-| Role | Display | Windows ID |
-|------|---------|------------|
-| Primary desk monitor | Dell AW3423DW (3440×1440 @ 175 Hz) | `\\.\DISPLAY1` |
-| Secondary desk monitor | Dell U2414H (1920×1080 @ 60 Hz) | `\\.\DISPLAY5` (Intel iGPU port) |
-| Couch / TV | Samsung Q90A (3840×2160 @ 120 Hz) | `\\.\DISPLAY2` |
-
-The U2414H appears as DISPLAY5 because it is wired to the Intel integrated GPU rather than the RTX 4080 — this is normal.
-
-The script is written for this specific setup but the approach adapts to any multi-monitor/multi-GPU configuration by changing the display names and geometry values (see [Adapting to Your Setup](#adapting-to-your-setup)).
+| Role | Display | Short ID |
+|------|---------|----------|
+| Primary desk monitor | Dell AW3423DW (3440×1440 @ 175 Hz) | `DELA1E4` |
+| Secondary desk monitor | Dell U2414H (1920×1080 @ 60 Hz, Intel iGPU port) | `DELA0B2` |
+| Couch / TV | Samsung Q90A (3840×2160 @ 120 Hz) | `SAM713F` |
 
 ---
 
 ## How it works
 
-### Couch mode (Ctrl+Alt+G)
+Switching is done by `displayswitch\DisplaySwitch.exe`, a small helper that calls the Windows display-configuration API (`QueryDisplayConfig` / `SetDisplayConfig`). It's the same API that Settings → Display uses. Each switch runs in two steps:
 
-1. `/LoadConfig couch.cfg` — tells Windows to disable the two desk monitors and enable the TV.
-2. `/SetMonitors` — pins the TV as primary at `0,0`, 3840×2160, 120 Hz.
+1. **Topology:** turn on exactly the monitors in the layout and turn every other monitor off, in a single `SetDisplayConfig(SDC_TOPOLOGY_SUPPLIED)` call.
+2. **Geometry:** set resolution, position and refresh rate for each monitor that's on. The monitor at `0,0` becomes the primary.
 
-The `/LoadConfig` step is needed because MMT's config format does not record the Primary flag, so Windows 11 on a multi-GPU system can restore the wrong primary after a config load. The follow-up `/SetMonitors` fixes that.
+The helper then reads the result back from Windows. It exits 0 only if the result matches the layout. The AHK script retries up to 3 times and shows a tray notification if the switch still fails.
 
-### Desk mode (Ctrl+Alt+D)
+### Why it doesn't break after reboots
 
-Coming from couch mode, the TV is the sole active display **and it is the primary**. Windows refuses to disable the primary display — and MultiMonitorTool returns exit code 0 regardless, hiding the failure silently. The sequence has to transfer primary status first:
+Earlier versions of this tool broke three times, each for a different reason:
 
-1. `/enable DISPLAY1` and `/enable DISPLAY5` — bring the desk monitors back as extended displays.
-2. `/SetPrimary DISPLAY1` — hand primary to the AW **before** touching the TV.
-3. `/disable DISPLAY2` × 5 — now that the TV is no longer primary, Windows will actually honor the disable. The retry loop works around a Win11 24H2 multi-GPU timing race.
-4. `/SetMonitors` — pin final geometry: AW primary at `0,0` 175 Hz, U2414H at `-1920,0` 60 Hz.
+| What broke | Why | What the script does now |
+|---|---|---|
+| Hotkeys targeted the wrong screens | Windows renumbers `\\.\DISPLAY#` on reboot, on driver events (for example the Meta Quest virtual monitor) and even between modes | Matches monitors by **EDID short ID** (e.g. `DELA1E4`), which comes from the monitor itself and never changes |
+| `couch.cfg` turned the wrong monitor on | MultiMonitorTool's saved configs store `DISPLAY#` names and an index-suffixed Monitor ID, and both drift | No saved snapshots. The configuration is rebuilt from the live system on every switch |
+| After a reboot nothing switched, and all monitors stayed on | The legacy `ChangeDisplaySettingsEx` API that MultiMonitorTool uses started returning `DISP_CHANGE_FAILED`, while MMT still reported success. A step-by-step sequence (enable → set primary → disable → set modes) also has many fragile intermediate states | Uses the modern API, sets the whole layout at once, and checks the real return codes |
 
-Skipping step 2 is the most common reason desk switching fails (all three monitors end up active).
+Adapter IDs (LUIDs) also change on every boot. The helper never stores them; it looks them up again on every call.
 
 ---
 
 ## Requirements
 
-- **Windows 10/11** (tested on Windows 11 24H2)
-- [AutoHotkey v2](https://www.autohotkey.com/) — free, standard install
-- [MultiMonitorTool x64](https://www.nirsoft.net/utils/multi_monitor_tool.html) — free, place in `multimonitortool-x64\` inside this folder
+- **Windows 10/11** (tested on Windows 11 24H2, multi-GPU: RTX 4080 + Intel iGPU)
+- [AutoHotkey v2](https://www.autohotkey.com/)
+- Nothing else. `DisplaySwitch.exe` is compiled automatically on first run from `displayswitch\DisplaySwitch.cs`, using the C# compiler that ships with Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`).
 
 ---
 
 ## Setup
 
-### 1. Install AutoHotkey v2
+1. Install AutoHotkey v2.
+2. Double-click `CouchGaming.ahk`. On first run it builds `DisplaySwitch.exe`, then a green **H** icon appears in the tray.
+3. Right-click the tray icon → **List monitors** to see each connected monitor's short ID.
+4. Edit `DESK_LAYOUT` / `COUCH_LAYOUT` at the top of `CouchGaming.ahk`:
+   ```
+   DESK_LAYOUT  := ["DELA1E4:3440x1440@175,0,0", "DELA0B2:1920x1080@60,-1920,0"]
+   COUCH_LAYOUT := ["SAM713F:3840x2160@120,0,0"]
+   ```
+   Each entry is `SHORTID:WIDTHxHEIGHT@HZ,X,Y`. The **first entry is the primary** and must be at `0,0`. Any connected monitor that isn't listed is turned off.
+5. Reload the script (tray icon → **Reload Script**).
 
-Download and install from [autohotkey.com](https://www.autohotkey.com/). The v2 installer is straightforward — defaults are fine.
-
-### 2. Place MultiMonitorTool
-
-Download the **64-bit** zip from [nirsoft.net/utils/multi_monitor_tool.html](https://www.nirsoft.net/utils/multi_monitor_tool.html) and extract it so the folder looks like:
-
-```
-CouchGaming\
-  multimonitortool-x64\
-    MultiMonitorTool.exe
-    ...
-  CouchGaming.ahk
-  save_profiles.ps1
-  ...
-```
-
-### 3. Identify your display numbers
-
-Before saving profiles, confirm which `\\.\DISPLAY#` maps to which physical monitor:
-
-1. Right-click `identify_monitors.ps1` → **Run with PowerShell**
-2. The output lists each active display with its name, resolution, and position
-3. Cross-reference with your physical screens (you can also use Windows Settings → System → Display → "Identify")
-
-Note the numbers for your primary monitor, secondary monitor, and TV. If they differ from the defaults in `CouchGaming.ahk`, update the three `/SetMonitors` and `/disable` calls accordingly.
-
-### 4. Save your profiles
-
-You need two saved states: one for desk layout, one for TV-only.
-
-**4a. Get into your correct desk layout first:**
-- All desk monitors on, positioned correctly, right refresh rates
-- TV can be on or off — it doesn't matter for the desk profile, since `desk.cfg` only records the TV as disabled (BitsPerPixel=0)
-
-**4b. Run the profile saver:**
-
-```
-Right-click save_profiles.ps1 → Run with PowerShell
-```
-
-Follow the two prompts:
-- **Step 1** — confirm desk layout is ready, press Enter → saves `desk.cfg`
-- **Step 2** — manually switch to TV-only (Win+P → "Second screen only"), press Enter → saves `couch.cfg`
-
-After this step you will have `desk.cfg` and `couch.cfg` in the project folder. `restore_desk.ps1` is then available as a manual recovery tool if anything gets stuck.
-
-### 5. Start the script
-
-Double-click `CouchGaming.ahk`. A green **H** icon appears in the system tray. The hotkeys are now live.
-
-**To start automatically on login:**
-
-1. Press `Win+R`, type `shell:startup`, press Enter
-2. Create a shortcut to `CouchGaming.ahk` in that folder
-
----
-
-## Usage
-
-| Hotkey | Action |
-|--------|--------|
-| `Ctrl+Alt+G` | Couch Gaming mode — desk monitors off, TV on as primary |
-| `Ctrl+Alt+D` | Desk mode — TV off, desk monitors on, positions and refresh rates restored |
-
-The switch takes 3–5 seconds while Windows commits the display topology changes.
+**To start automatically on login:** press `Win+R`, type `shell:startup`, and put a shortcut to `CouchGaming.ahk` in that folder.
 
 ---
 
 ## Troubleshooting
 
-### After Ctrl+Alt+D, all three monitors are on / TV won't turn off
+**A switch failed.** Right-click the tray icon → **Open log**. Each switch logs the display state before and after, the Windows return code for each step, and `OK` or `MISMATCH: <reason>`.
 
-The most common cause is the script was still running an old version. The AHK process keeps the hotkey logic in memory — editing the `.ahk` file on disk has no effect until the script is reloaded.
+**"A monitor in this layout isn't connected."** The monitor (usually the TV) is powered off, or its input isn't detected. Turn it on and press the hotkey again.
 
-**Fix:** right-click the green tray icon → **Reload Script**. Or kill the old process and double-click `CouchGaming.ahk` again (`#SingleInstance Force` handles the replacement automatically).
+**Run the helper by hand:**
+```
+displayswitch\DisplaySwitch.exe list
+displayswitch\DisplaySwitch.exe apply "DELA1E4:3440x1440@175,0,0" "DELA0B2:1920x1080@60,-1920,0"
+```
 
-### Monitors come back in the wrong order / wrong positions
+**Tray warning "isn't running at the requested refresh rate".** The layout was applied, but a monitor couldn't run at the refresh rate in the layout. Common causes are a TV input not set to PC/Game mode, or an HDMI cable or port that only supports a lower rate. The screen works at the closest rate it supports.
 
-Check `hotkey_log.txt` in the project folder. Each hotkey press records every MMT command and its exit code. If you see `/SetPrimary` commands missing from a Ctrl+Alt+D run, the old version of the script ran.
-
-If the log looks correct but layout is still wrong, run `identify_monitors.ps1` — on Win11 24H2 with multi-GPU, display numbers occasionally change after a reboot or driver update.
-
-### Display numbers changed after reboot
-
-Run `identify_monitors.ps1`, note the new numbers, and update the DISPLAY identifiers in `CouchGaming.ahk`. Then re-save profiles with `save_profiles.ps1`. Then reload the script.
-
-### Script says "Profile files missing"
-
-`desk.cfg` or `couch.cfg` doesn't exist yet. Run `save_profiles.ps1` (step 4 above).
-
-### Script says "MultiMonitorTool.exe not found"
-
-The `multimonitortool-x64\` folder is missing or the exe is in the wrong location. See step 2 above.
-
-### Emergency recovery (stuck in TV-only with no keyboard access)
-
-Run `restore_desk.ps1` (right-click → Run with PowerShell). It re-enables the desk monitors and sets the AW as primary without needing the hotkey script.
-
----
-
-## Adapting to Your Setup
-
-1. Run `identify_monitors.ps1` to get your display names.
-2. In `CouchGaming.ahk`, find the three hardcoded display names (`DISPLAY1`, `DISPLAY2`, `DISPLAY5`) and replace them with yours.
-3. Update the resolution, refresh rate, and position values in each `/SetMonitors` call to match your hardware.
-4. Re-run `save_profiles.ps1` to capture your layout.
-5. Reload the script.
-
-The two-GPU case (one monitor on Intel iGPU, rest on discrete) is handled automatically — just make sure you use the correct `\\.\DISPLAY#` from `identify_monitors.ps1` for each physical screen.
+**Emergency recovery** (for example, stuck on the TV): run `restore_desk.ps1` (right-click → Run with PowerShell), or press `Win+P`.
 
 ---
 
@@ -173,11 +105,8 @@ The two-GPU case (one monitor on Intel iGPU, rest on discrete) is handled automa
 
 | File | Purpose |
 |------|---------|
-| `CouchGaming.ahk` | Main script — defines the two hotkeys |
-| `save_profiles.ps1` | Interactive wizard to capture `desk.cfg` and `couch.cfg` |
-| `restore_desk.ps1` | Emergency recovery — re-enables desk monitors without AHK |
-| `identify_monitors.ps1` | Lists all display names, resolutions, and positions |
-| `desk.cfg` | MultiMonitorTool saved state for desk layout |
-| `couch.cfg` | MultiMonitorTool saved state for TV-only layout |
-| `hotkey_log.txt` | Appended log of every MMT command run by the hotkeys |
-| `multimonitortool-x64/` | MultiMonitorTool binary (not included — download separately) |
+| `CouchGaming.ahk` | Main script: layouts, hotkeys, tray menu, retries |
+| `displayswitch/DisplaySwitch.cs` | Source for the helper that applies a layout through `SetDisplayConfig`; built automatically |
+| `restore_desk.ps1` | Emergency recovery: applies the desk layout without AHK |
+| `hotkey_log.txt` | Log of every switch |
+| `identify_monitors.ps1`, `save_profiles.ps1`, `*.cfg` | Legacy MultiMonitorTool tooling, no longer used by the hotkeys |

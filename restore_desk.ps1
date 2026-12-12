@@ -1,19 +1,10 @@
-$mmt = "C:\Users\gunna\VsCodeRepos\CouchGaming\multimonitortool-x64\MultiMonitorTool.exe"
-
-Write-Host "Re-enabling AW3423DW (primary) at 0,0..." -ForegroundColor Cyan
-& $mmt /EnableAtPosition "\\.\DISPLAY1" 0 0
-Start-Sleep -Seconds 3
-
-Write-Host "Setting AW3423DW as primary monitor..." -ForegroundColor Cyan
-& $mmt /SetPrimary "\\.\DISPLAY1"
-Start-Sleep -Seconds 3
-
-Write-Host "Moving Q90A TV back to its desk position (3440, 0)..." -ForegroundColor Cyan
-& $mmt /EnableAtPosition "\\.\DISPLAY2" 3440 0
-Start-Sleep -Seconds 3
-
-Write-Host "Ensuring U2414H is at -1920, 0..." -ForegroundColor Cyan
-& $mmt /EnableAtPosition "\\.\DISPLAY5" -1920 0
-
-Write-Host "`nDone. Verify all monitors are in the right position and orientation." -ForegroundColor Green
-Write-Host "If anything is off, open Windows Display Settings to manually fix." -ForegroundColor Yellow
+# Emergency recovery: force desk layout without the AHK script.
+# Uses the same helper as the hotkeys (Windows SetDisplayConfig, monitors matched by EDID ID).
+$exe = Join-Path $PSScriptRoot "displayswitch\DisplaySwitch.exe"
+if (-not (Test-Path $exe)) {
+    $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    & $csc /nologo /optimize "/out:$exe" (Join-Path $PSScriptRoot "displayswitch\DisplaySwitch.cs")
+}
+& $exe apply "DELA1E4:3440x1440@175,0,0" "DELA0B2:1920x1080@60,-1920,0"
+if ($LASTEXITCODE -eq 0) { Write-Host "Desk layout restored." -ForegroundColor Green }
+else { Write-Host "Failed (exit $LASTEXITCODE). Use Win+P or Settings > Display." -ForegroundColor Red }
